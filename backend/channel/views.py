@@ -11,6 +11,7 @@ from channel.serializers import (
 )
 from channel.src.index import YoutubeChannel, channel_overwrites
 from channel.src.nav import ChannelNav
+from channel.src.video_counts import attach_video_counts
 from common.serializers import ErrorResponseSerializer
 from common.src.urlparser import Parser
 from common.views_base import AdminWriteOnly, ApiBaseView
@@ -59,6 +60,7 @@ class ChannelApiListView(ApiBaseView):
 
         self.data["query"] = {"bool": {"must": must_list}}
         self.get_document_list(request)
+        attach_video_counts(self.response.get("data") or [])
         serializer = ChannelListSerializer(self.response)
 
         return Response(serializer.data)

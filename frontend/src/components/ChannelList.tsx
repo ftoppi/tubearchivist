@@ -56,6 +56,9 @@ const ChannelList = ({ channelList, refreshChannelList }: ChannelListProps) => {
                   {channel.channel_subs !== null && (
                     <FormattedNumber text="Subscribers:" number={channel.channel_subs} />
                   )}
+                  {channel.channel_indexed_videos != null && (
+                    <FormattedNumber text="Videos:" number={channel.channel_indexed_videos} />
+                  )}
                 </div>
               </div>
               <div className="info-box-item">

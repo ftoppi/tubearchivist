@@ -33,6 +33,7 @@ export type ChannelType = {
   channel_banner_url: string;
   channel_description: string;
   channel_id: string;
+  channel_indexed_videos?: number;
   channel_last_refresh: string;
   channel_name: string;
   channel_overwrites?: ChannelOverwritesType;

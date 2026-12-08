@@ -56,10 +56,16 @@ class ChannelSerializer(serializers.Serializer):
     _score = serializers.IntegerField(required=False)
 
 
+class ChannelListItemSerializer(ChannelSerializer):
+    """serialize channel list item with live video count"""
+
+    channel_indexed_videos = serializers.IntegerField(default=0)
+
+
 class ChannelListSerializer(serializers.Serializer):
     """serialize channel list"""
 
-    data = ChannelSerializer(many=True)
+    data = ChannelListItemSerializer(many=True)
     paginate = PaginationSerializer()
 
 
