@@ -1,26 +1,17 @@
-import formatNumbers from '../functions/formatNumbers';
+import { formatCompactNumber } from '../functions/formatNumbers';
 
 type FormattedNumberProps = {
   text: string;
   number: number;
+  suffix?: string;
 };
 
-const FormattedNumber = ({ text, number }: FormattedNumberProps) => {
-  let options = {};
-
-  if (number >= 1000000) {
-    options = {
-      notation: 'compact',
-      compactDisplay: 'long',
-    };
-  }
-
+const FormattedNumber = ({ text, number, suffix }: FormattedNumberProps) => {
   return (
-    <>
-      <p>
-        {text} {formatNumbers(number, options)}
-      </p>
-    </>
+    <p>
+      {text} {formatCompactNumber(number)}
+      {suffix ?? ''}
+    </p>
   );
 };
 

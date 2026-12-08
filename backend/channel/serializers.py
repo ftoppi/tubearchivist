@@ -57,9 +57,10 @@ class ChannelSerializer(serializers.Serializer):
 
 
 class ChannelListItemSerializer(ChannelSerializer):
-    """serialize channel list item with live video count"""
+    """serialize channel list item with live video counts"""
 
     channel_indexed_videos = serializers.IntegerField(default=0)
+    channel_pending_videos = serializers.IntegerField(default=0)
 
 
 class ChannelListSerializer(serializers.Serializer):
