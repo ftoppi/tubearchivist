@@ -11,7 +11,10 @@ from channel.serializers import (
 )
 from channel.src.index import YoutubeChannel, channel_overwrites
 from channel.src.nav import ChannelNav
-from channel.src.video_counts import attach_video_counts
+from channel.src.video_counts import (
+    attach_video_counts,
+    get_all_indexed_video_counts,
+)
 from common.serializers import ErrorResponseSerializer
 from common.src.urlparser import Parser
 from common.views_base import AdminWriteOnly, ApiBaseView
@@ -34,6 +37,35 @@ class ChannelApiListView(ApiBaseView):
     valid_filter = ["subscribed"]
     permission_classes = [AdminWriteOnly]
 
+    @staticmethod
+    def _build_list_query(
+        validated_data: dict,
+    ) -> tuple[dict | None, dict[str, int] | None]:
+        """build bool query and optional precomputed indexed video counts"""
+        must_list = []
+        query_filter = validated_data.get("filter")
+        if query_filter is not None:
+            channel_subscribed = query_filter == "subscribed"
+            must_list.append(
+                {"term": {"channel_subscribed": {"value": channel_subscribed}}}
+            )
+
+        bool_query: dict = {"must": must_list}
+        has_videos = validated_data.get("has_videos")
+        if has_videos is None:
+            return bool_query, None
+
+        indexed_counts = get_all_indexed_video_counts()
+        channel_ids = sorted(indexed_counts)
+        if has_videos == "true":
+            if not channel_ids:
+                return None, indexed_counts
+            must_list.append({"terms": {"channel_id": channel_ids}})
+        elif channel_ids:
+            bool_query["must_not"] = [{"terms": {"channel_id": channel_ids}}]
+
+        return bool_query, indexed_counts
+
     @extend_schema(
         responses={
             200: OpenApiResponse(ChannelListSerializer()),
@@ -48,19 +80,25 @@ class ChannelApiListView(ApiBaseView):
 
         serializer = ChannelListQuerySerializer(data=request.query_params)
         serializer.is_valid(raise_exception=True)
-        validated_data = serializer.validated_data
 
-        must_list = []
-        query_filter = validated_data.get("filter")
-        if query_filter is not None:
-            channel_subscribed = query_filter == "subscribed"
-            must_list.append(
-                {"term": {"channel_subscribed": {"value": channel_subscribed}}}
-            )
+        bool_query, indexed_counts = self._build_list_query(
+            serializer.validated_data
+        )
+        if bool_query is None:
+            self.initiate_pagination(request)
+            self.pagination_handler.validate(0)
+            self.response = {
+                "data": [],
+                "paginate": self.pagination_handler.pagination,
+            }
+            serializer = ChannelListSerializer(self.response)
+            return Response(serializer.data)
 
-        self.data["query"] = {"bool": {"must": must_list}}
+        self.data["query"] = {"bool": bool_query}
         self.get_document_list(request)
-        attach_video_counts(self.response.get("data") or [])
+        attach_video_counts(
+            self.response.get("data") or [], indexed_counts=indexed_counts
+        )
         serializer = ChannelListSerializer(self.response)
 
         return Response(serializer.data)

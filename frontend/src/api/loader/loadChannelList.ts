@@ -9,12 +9,19 @@ export type ChannelsListResponse = {
   config?: ConfigType;
 };
 
-const loadChannelList = async (page: number, showSubscribed: boolean | null) => {
+const loadChannelList = async (
+  page: number,
+  showSubscribed: boolean | null,
+  hasVideos: boolean | null = null,
+) => {
   const searchParams = new URLSearchParams();
 
   if (page) searchParams.append('page', page.toString());
   if (showSubscribed !== null) {
     searchParams.append('filter', showSubscribed ? 'subscribed' : 'unsubscribed');
+  }
+  if (hasVideos !== null) {
+    searchParams.append('has_videos', hasVideos ? 'true' : 'false');
   }
 
   const endpoint = `/api/channel/${searchParams.toString() ? `?${searchParams.toString()}` : ''}`;

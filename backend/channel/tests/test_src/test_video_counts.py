@@ -11,9 +11,14 @@ import django
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
 django.setup()
 
-from channel.serializers import ChannelListSerializer, ChannelSerializer
+from channel.serializers import (
+    ChannelListQuerySerializer,
+    ChannelListSerializer,
+    ChannelSerializer,
+)
 from channel.src.video_counts import (
     attach_video_counts,
+    get_all_indexed_video_counts,
     get_indexed_video_counts,
     get_pending_download_counts,
 )
@@ -310,3 +315,372 @@ def test_channel_api_list_view_attaches_live_video_counts(monkeypatch):
     assert response.data["data"][0]["channel_pending_videos"] == 0
     assert response.data["data"][1]["channel_indexed_videos"] == 0
     assert response.data["data"][1]["channel_pending_videos"] == 4
+
+
+def test_channel_list_query_serializer_has_videos():
+    """validates optional has_videos query parameter"""
+    s_true = ChannelListQuerySerializer(data={"has_videos": "true"})
+    assert s_true.is_valid()
+    assert s_true.validated_data["has_videos"] == "true"
+
+    s_false = ChannelListQuerySerializer(data={"has_videos": "false"})
+    assert s_false.is_valid()
+    assert s_false.validated_data["has_videos"] == "false"
+
+    s_omitted = ChannelListQuerySerializer(data={})
+    assert s_omitted.is_valid()
+    assert "has_videos" not in s_omitted.validated_data
+
+    s_invalid = ChannelListQuerySerializer(data={"has_videos": "maybe"})
+    assert not s_invalid.is_valid()
+    assert "has_videos" in s_invalid.errors
+
+
+def test_get_all_indexed_video_counts_paginates_composite(monkeypatch):
+    """collects all channel counts across composite pages without truncation"""
+    calls = []
+    responses = [
+        (
+            {
+                "aggregations": {
+                    "by_channel": {
+                        "after_key": {"channel_id": "ch1"},
+                        "buckets": [
+                            {"key": {"channel_id": "ch1"}, "doc_count": 5}
+                        ],
+                    }
+                }
+            },
+            200,
+        ),
+        (
+            {
+                "aggregations": {
+                    "by_channel": {
+                        "buckets": [
+                            {"key": {"channel_id": "ch2"}, "doc_count": 2}
+                        ]
+                    }
+                }
+            },
+            200,
+        ),
+    ]
+
+    def fake_es_wrap(path):
+        assert path == "ta_video/_search"
+        mock_es = Mock()
+
+        def get(data):
+            calls.append(data)
+            return responses[len(calls) - 1]
+
+        mock_es.get = get
+        return mock_es
+
+    monkeypatch.setattr("channel.src.video_counts.ElasticWrap", fake_es_wrap)
+
+    result = get_all_indexed_video_counts(batch_size=1000)
+
+    assert result == {"ch1": 5, "ch2": 2}
+    assert len(calls) == 2
+    assert "after" not in calls[0]["aggs"]["by_channel"]["composite"]
+    assert calls[1]["aggs"]["by_channel"]["composite"]["after"] == {
+        "channel_id": "ch1"
+    }
+
+
+def test_attach_video_counts_reuses_precomputed_indexed_counts(monkeypatch):
+    """reuses provided indexed_counts without querying ta_video again"""
+    es_calls = []
+
+    def fake_es_wrap(path):
+        es_calls.append(path)
+        assert path == "ta_download/_search"
+        mock_es = Mock()
+        mock_es.get.return_value = (
+            {
+                "aggregations": {
+                    "by_channel": {"buckets": [{"key": "ch2", "doc_count": 1}]}
+                }
+            },
+            200,
+        )
+        return mock_es
+
+    monkeypatch.setattr("channel.src.video_counts.ElasticWrap", fake_es_wrap)
+
+    channels = [
+        {"channel_id": "ch1", "channel_name": "One"},
+        {"channel_id": "ch2", "channel_name": "Two"},
+    ]
+    attach_video_counts(channels, indexed_counts={"ch1": 8})
+
+    assert es_calls == ["ta_download/_search"]
+    assert channels[0]["channel_indexed_videos"] == 8
+    assert channels[0]["channel_pending_videos"] == 0
+    assert channels[1]["channel_indexed_videos"] == 0
+    assert channels[1]["channel_pending_videos"] == 1
+
+
+def test_channel_api_list_view_has_videos_true(monkeypatch):
+    """has_videos=true filters by indexed channels and reuses counts"""
+    config = Mock()
+    config.return_value.get_value.return_value = 12
+    monkeypatch.setattr("common.src.index_generic.UserConfig", config)
+
+    recorded_queries = []
+    video_calls = 0
+
+    def fake_es_wrap(path):
+        nonlocal video_calls
+        mock_es = Mock()
+        if path == "ta_video/_search":
+            video_calls += 1
+            mock_es.get.return_value = (
+                {
+                    "aggregations": {
+                        "by_channel": {
+                            "buckets": [
+                                {"key": {"channel_id": "ch2"}, "doc_count": 3},
+                                {"key": {"channel_id": "ch1"}, "doc_count": 9},
+                            ]
+                        }
+                    }
+                },
+                200,
+            )
+        elif path == "ta_channel/_search/":
+
+            def get(data):
+                recorded_queries.append(data)
+                return (
+                    {
+                        "hits": {
+                            "total": {"value": 2},
+                            "hits": [
+                                {
+                                    "_index": "ta_channel",
+                                    "_source": _sample_channel(
+                                        "ch1", channel_last_refresh=1700000000
+                                    ),
+                                },
+                                {
+                                    "_index": "ta_channel",
+                                    "_source": _sample_channel(
+                                        "ch2", channel_last_refresh=1700000000
+                                    ),
+                                },
+                            ],
+                        }
+                    },
+                    200,
+                )
+
+            mock_es.get = get
+        elif path == "ta_download/_search":
+            mock_es.get.return_value = (
+                {"aggregations": {"by_channel": {"buckets": []}}},
+                200,
+            )
+        else:
+            raise AssertionError(f"Unexpected ES path: {path}")
+        return mock_es
+
+    monkeypatch.setattr("common.views_base.ElasticWrap", fake_es_wrap)
+    monkeypatch.setattr("channel.src.video_counts.ElasticWrap", fake_es_wrap)
+
+    factory = APIRequestFactory()
+    request = factory.get("/api/channel/?has_videos=true")
+    user = Mock(is_authenticated=True, id=1)
+    force_authenticate(request, user=user)
+
+    response = ChannelApiListView.as_view()(request)
+
+    assert response.status_code == 200
+    assert video_calls == 1
+    assert recorded_queries[0]["sort"] == [
+        {"channel_name.keyword": {"order": "asc"}}
+    ]
+    assert recorded_queries[0]["query"] == {
+        "bool": {"must": [{"terms": {"channel_id": ["ch1", "ch2"]}}]}
+    }
+    assert response.data["data"][0]["channel_indexed_videos"] == 9
+    assert response.data["data"][1]["channel_indexed_videos"] == 3
+
+
+def test_channel_api_list_view_has_videos_false_with_filter(monkeypatch):
+    """has_videos=false combines with subscription filter via bool AND"""
+    config = Mock()
+    config.return_value.get_value.return_value = 12
+    monkeypatch.setattr("common.src.index_generic.UserConfig", config)
+
+    recorded_queries = []
+
+    def fake_es_wrap(path):
+        mock_es = Mock()
+        if path == "ta_video/_search":
+            mock_es.get.return_value = (
+                {
+                    "aggregations": {
+                        "by_channel": {
+                            "buckets": [
+                                {"key": {"channel_id": "ch1"}, "doc_count": 5}
+                            ]
+                        }
+                    }
+                },
+                200,
+            )
+        elif path == "ta_channel/_search/":
+
+            def get(data):
+                recorded_queries.append(data)
+                return (
+                    {
+                        "hits": {
+                            "total": {"value": 1},
+                            "hits": [
+                                {
+                                    "_index": "ta_channel",
+                                    "_source": _sample_channel(
+                                        "ch2", channel_last_refresh=1700000000
+                                    ),
+                                }
+                            ],
+                        }
+                    },
+                    200,
+                )
+
+            mock_es.get = get
+        elif path == "ta_download/_search":
+            mock_es.get.return_value = (
+                {
+                    "aggregations": {
+                        "by_channel": {
+                            "buckets": [{"key": "ch2", "doc_count": 2}]
+                        }
+                    }
+                },
+                200,
+            )
+        else:
+            raise AssertionError(f"Unexpected ES path: {path}")
+        return mock_es
+
+    monkeypatch.setattr("common.views_base.ElasticWrap", fake_es_wrap)
+    monkeypatch.setattr("channel.src.video_counts.ElasticWrap", fake_es_wrap)
+
+    factory = APIRequestFactory()
+    request = factory.get("/api/channel/?has_videos=false&filter=subscribed")
+    user = Mock(is_authenticated=True, id=1)
+    force_authenticate(request, user=user)
+
+    response = ChannelApiListView.as_view()(request)
+
+    assert response.status_code == 200
+    assert recorded_queries[0]["query"] == {
+        "bool": {
+            "must": [{"term": {"channel_subscribed": {"value": True}}}],
+            "must_not": [{"terms": {"channel_id": ["ch1"]}}],
+        }
+    }
+    assert response.data["data"][0]["channel_id"] == "ch2"
+    assert response.data["data"][0]["channel_indexed_videos"] == 0
+    assert response.data["data"][0]["channel_pending_videos"] == 2
+
+
+def test_channel_api_list_view_has_videos_true_empty_match(monkeypatch):
+    """has_videos=true with zero indexed videos returns empty paginated list"""
+    config = Mock()
+    config.return_value.get_value.return_value = 12
+    monkeypatch.setattr("common.src.index_generic.UserConfig", config)
+
+    def fake_es_wrap(path):
+        assert path == "ta_video/_search"
+        mock_es = Mock()
+        mock_es.get.return_value = (
+            {"aggregations": {"by_channel": {"buckets": []}}},
+            200,
+        )
+        return mock_es
+
+    monkeypatch.setattr("common.views_base.ElasticWrap", fake_es_wrap)
+    monkeypatch.setattr("channel.src.video_counts.ElasticWrap", fake_es_wrap)
+
+    factory = APIRequestFactory()
+    request = factory.get("/api/channel/?has_videos=true")
+    user = Mock(is_authenticated=True, id=1)
+    force_authenticate(request, user=user)
+
+    response = ChannelApiListView.as_view()(request)
+
+    assert response.status_code == 200
+    assert response.data["data"] == []
+    assert response.data["paginate"]["total_hits"] == 0
+
+
+def test_channel_api_list_view_has_videos_false_no_indexed_videos(monkeypatch):
+    """has_videos=false with empty ta_video omits must_not and reuses {}"""
+    config = Mock()
+    config.return_value.get_value.return_value = 12
+    monkeypatch.setattr("common.src.index_generic.UserConfig", config)
+
+    recorded_queries = []
+    video_calls = 0
+
+    def fake_es_wrap(path):
+        nonlocal video_calls
+        mock_es = Mock()
+        if path == "ta_video/_search":
+            video_calls += 1
+            mock_es.get.return_value = (
+                {"aggregations": {"by_channel": {"buckets": []}}},
+                200,
+            )
+        elif path == "ta_channel/_search/":
+
+            def get(data):
+                recorded_queries.append(data)
+                return (
+                    {
+                        "hits": {
+                            "total": {"value": 1},
+                            "hits": [
+                                {
+                                    "_index": "ta_channel",
+                                    "_source": _sample_channel(
+                                        "ch1", channel_last_refresh=1700000000
+                                    ),
+                                }
+                            ],
+                        }
+                    },
+                    200,
+                )
+
+            mock_es.get = get
+        elif path == "ta_download/_search":
+            mock_es.get.return_value = (
+                {"aggregations": {"by_channel": {"buckets": []}}},
+                200,
+            )
+        else:
+            raise AssertionError(f"Unexpected ES path: {path}")
+        return mock_es
+
+    monkeypatch.setattr("common.views_base.ElasticWrap", fake_es_wrap)
+    monkeypatch.setattr("channel.src.video_counts.ElasticWrap", fake_es_wrap)
+
+    factory = APIRequestFactory()
+    request = factory.get("/api/channel/?has_videos=false")
+    user = Mock(is_authenticated=True, id=1)
+    force_authenticate(request, user=user)
+
+    response = ChannelApiListView.as_view()(request)
+
+    assert response.status_code == 200
+    assert video_calls == 1
+    assert recorded_queries[0]["query"] == {"bool": {"must": []}}
+    assert response.data["data"][0]["channel_indexed_videos"] == 0

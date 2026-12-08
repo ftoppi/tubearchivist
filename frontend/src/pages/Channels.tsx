@@ -1,4 +1,4 @@
-import { useOutletContext } from 'react-router-dom';
+import { useOutletContext, useSearchParams } from 'react-router-dom';
 import loadChannelList, { ChannelsListResponse } from '../api/loader/loadChannelList';
 import iconGridView from '/img/icon-gridview.svg';
 import iconListView from '/img/icon-listview.svg';
@@ -48,15 +48,29 @@ export type ChannelType = {
 const Channels = () => {
   const { userConfig, setUserConfig } = useUserConfigStore();
   const { currentPage, setCurrentPage } = useOutletContext() as OutletContextType;
+  const [searchParams, setSearchParams] = useSearchParams();
   const isAdmin = useIsAdmin();
+
+  const rawHasVideos = searchParams.get('has_videos');
+  const hasVideosParam = rawHasVideos === 'true' || rawHasVideos === 'false' ? rawHasVideos : '';
+  const hasVideos: boolean | null =
+    hasVideosParam === 'true' ? true : hasVideosParam === 'false' ? false : null;
 
   const [channelListResponse, setChannelListResponse] =
     useState<ApiResponseType<ChannelsListResponse>>();
   const [showAddForm, setShowAddForm] = useState(false);
   const [refresh, setRefresh] = useState(true);
-  const [showFilterItems, setShowFilterItems] = useState(false);
+  const [showFilterItems, setShowFilterItems] = useState(hasVideos !== null);
+  const [prevHasVideos, setPrevHasVideos] = useState(hasVideos);
   const [showNotification, setShowNotification] = useState(false);
   const [channelsToSubscribeTo, setChannelsToSubscribeTo] = useState('');
+
+  if (hasVideos !== prevHasVideos) {
+    setPrevHasVideos(hasVideos);
+    if (hasVideos !== null) {
+      setShowFilterItems(true);
+    }
+  }
 
   const { data: channelListResponseData } = channelListResponse ?? {};
 
@@ -74,13 +88,17 @@ const Channels = () => {
 
   useEffect(() => {
     (async () => {
-      const channelListResponse = await loadChannelList(currentPage, userConfig.show_subed_only);
+      const channelListResponse = await loadChannelList(
+        currentPage,
+        userConfig.show_subed_only,
+        hasVideos,
+      );
 
       setChannelListResponse(channelListResponse);
       setShowNotification(false);
       setRefresh(false);
     })();
-  }, [refresh, userConfig.show_subed_only, currentPage, pagination?.current_page]);
+  }, [refresh, userConfig.show_subed_only, currentPage, pagination?.current_page, hasVideos]);
 
   return (
     <>
@@ -166,6 +184,27 @@ const Channels = () => {
                   <option value="">All subscribe state</option>
                   <option value="true">Subscribed only</option>
                   <option value="false">Unsubscribed only</option>
+                </select>
+                <select
+                  aria-label="Filter by indexed videos"
+                  value={hasVideosParam}
+                  onChange={event => {
+                    const value = event.target.value;
+                    setSearchParams(params => {
+                      const nextParams = new URLSearchParams(params);
+                      if (value === '') {
+                        nextParams.delete('has_videos');
+                      } else {
+                        nextParams.set('has_videos', value);
+                      }
+                      nextParams.delete('page');
+                      return nextParams;
+                    });
+                  }}
+                >
+                  <option value="">All video states</option>
+                  <option value="true">With videos</option>
+                  <option value="false">Without videos</option>
                 </select>
               </div>
             )}

@@ -76,6 +76,9 @@ class ChannelListQuerySerializer(serializers.Serializer):
     filter = serializers.ChoiceField(
         choices=["subscribed", "unsubscribed"], required=False
     )
+    has_videos = serializers.ChoiceField(
+        choices=["true", "false"], required=False
+    )
     page = serializers.IntegerField(required=False)
 
 
