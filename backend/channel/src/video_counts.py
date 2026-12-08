@@ -119,7 +119,7 @@ def attach_video_counts(
     indexed_counts: dict[str, int] | None = None,
     pending_counts: dict[str, int] | None = None,
 ) -> None:
-    """attach indexed and pending video counts to each channel in place"""
+    """attach indexed video and pending download counts in place"""
     if not channels:
         return
 

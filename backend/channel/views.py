@@ -39,10 +39,10 @@ class ChannelApiListView(ApiBaseView):
     permission_classes = [AdminWriteOnly]
 
     @staticmethod
-    def _build_list_query(
+    def _resolve_list_query_and_counts(
         validated_data: dict,
     ) -> tuple[dict | None, dict[str, int] | None, dict[str, int] | None]:
-        """build bool query and optional precomputed video/pending counts"""
+        """build bool query and optional indexed/pending download counts"""
         must_list = []
         query_filter = validated_data.get("filter")
         if query_filter is not None:
@@ -83,8 +83,8 @@ class ChannelApiListView(ApiBaseView):
         serializer = ChannelListQuerySerializer(data=request.query_params)
         serializer.is_valid(raise_exception=True)
 
-        bool_query, indexed_counts, pending_counts = self._build_list_query(
-            serializer.validated_data
+        bool_query, indexed_counts, pending_counts = (
+            self._resolve_list_query_and_counts(serializer.validated_data)
         )
         if bool_query is None:
             self.initiate_pagination(request)

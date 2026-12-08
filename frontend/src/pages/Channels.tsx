@@ -186,7 +186,7 @@ const Channels = () => {
                   <option value="false">Unsubscribed only</option>
                 </select>
                 <select
-                  aria-label="Filter by indexed videos"
+                  aria-label="Filter by video state"
                   value={hasVideosParam}
                   onChange={event => {
                     const value = event.target.value;
