@@ -79,6 +79,16 @@ def get_all_indexed_video_counts(batch_size: int = 1000) -> dict[str, int]:
     )
 
 
+def get_all_pending_download_counts(batch_size: int = 1000) -> dict[str, int]:
+    """return pending download counts for all channels having queue items"""
+    return _collect_composite_counts(
+        "ta_download",
+        "channel_id",
+        query={"term": {"status": "pending"}},
+        batch_size=batch_size,
+    )
+
+
 def get_indexed_video_counts(channel_ids: list[str]) -> dict[str, int]:
     """return indexed video counts keyed by channel_id"""
     return _fetch_channel_counts(
@@ -105,7 +115,9 @@ def get_pending_download_counts(channel_ids: list[str]) -> dict[str, int]:
 
 
 def attach_video_counts(
-    channels: list[dict], indexed_counts: dict[str, int] | None = None
+    channels: list[dict],
+    indexed_counts: dict[str, int] | None = None,
+    pending_counts: dict[str, int] | None = None,
 ) -> None:
     """attach indexed and pending video counts to each channel in place"""
     if not channels:
@@ -114,7 +126,8 @@ def attach_video_counts(
     channel_ids = [channel["channel_id"] for channel in channels]
     if indexed_counts is None:
         indexed_counts = get_indexed_video_counts(channel_ids)
-    pending_counts = get_pending_download_counts(channel_ids)
+    if pending_counts is None:
+        pending_counts = get_pending_download_counts(channel_ids)
     for channel in channels:
         channel_id = channel["channel_id"]
         channel["channel_indexed_videos"] = indexed_counts.get(channel_id, 0)

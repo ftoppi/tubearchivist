@@ -14,6 +14,7 @@ from channel.src.nav import ChannelNav
 from channel.src.video_counts import (
     attach_video_counts,
     get_all_indexed_video_counts,
+    get_all_pending_download_counts,
 )
 from common.serializers import ErrorResponseSerializer
 from common.src.urlparser import Parser
@@ -40,8 +41,8 @@ class ChannelApiListView(ApiBaseView):
     @staticmethod
     def _build_list_query(
         validated_data: dict,
-    ) -> tuple[dict | None, dict[str, int] | None]:
-        """build bool query and optional precomputed indexed video counts"""
+    ) -> tuple[dict | None, dict[str, int] | None, dict[str, int] | None]:
+        """build bool query and optional precomputed video/pending counts"""
         must_list = []
         query_filter = validated_data.get("filter")
         if query_filter is not None:
@@ -53,18 +54,19 @@ class ChannelApiListView(ApiBaseView):
         bool_query: dict = {"must": must_list}
         has_videos = validated_data.get("has_videos")
         if has_videos is None:
-            return bool_query, None
+            return bool_query, None, None
 
         indexed_counts = get_all_indexed_video_counts()
-        channel_ids = sorted(indexed_counts)
+        pending_counts = get_all_pending_download_counts()
+        channel_ids = sorted(set(indexed_counts) | set(pending_counts))
         if has_videos == "true":
             if not channel_ids:
-                return None, indexed_counts
+                return None, indexed_counts, pending_counts
             must_list.append({"terms": {"channel_id": channel_ids}})
         elif channel_ids:
             bool_query["must_not"] = [{"terms": {"channel_id": channel_ids}}]
 
-        return bool_query, indexed_counts
+        return bool_query, indexed_counts, pending_counts
 
     @extend_schema(
         responses={
@@ -81,7 +83,7 @@ class ChannelApiListView(ApiBaseView):
         serializer = ChannelListQuerySerializer(data=request.query_params)
         serializer.is_valid(raise_exception=True)
 
-        bool_query, indexed_counts = self._build_list_query(
+        bool_query, indexed_counts, pending_counts = self._build_list_query(
             serializer.validated_data
         )
         if bool_query is None:
@@ -97,7 +99,9 @@ class ChannelApiListView(ApiBaseView):
         self.data["query"] = {"bool": bool_query}
         self.get_document_list(request)
         attach_video_counts(
-            self.response.get("data") or [], indexed_counts=indexed_counts
+            self.response.get("data") or [],
+            indexed_counts=indexed_counts,
+            pending_counts=pending_counts,
         )
         serializer = ChannelListSerializer(self.response)
 
